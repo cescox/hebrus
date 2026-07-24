@@ -1739,6 +1739,12 @@ typedef struct {
 
     ds4_kv *kv;
     ds4_tensor *tensors;
+
+    /* Lazily-resolved, human-readable display name (family + finetune
+     * variant + actual quantization), cached on first use by
+     * ds4_engine_model_name(). See resolve_model_display_name(). */
+    char resolved_name[160];
+    bool resolved_name_ready;
 } ds4_model;
 
 static uint64_t scalar_value_size(uint32_t type) {
@@ -40246,9 +40252,66 @@ int ds4_engine_set_power(ds4_engine *e, int power_percent) {
     return 0;
 }
 
+/* Maps the standard GGUF/llama.cpp "general.file_type" enum to a short
+ * human-readable quantization label. Returns NULL for anything not
+ * recognized so callers can omit the suffix rather than guess. */
+static const char *ftype_to_quant_label(uint32_t file_type) {
+    switch (file_type) {
+        case 0:  return "F32";
+        case 1:  return "F16";
+        case 2:  return "Q4_0";
+        case 3:  return "Q4_1";
+        case 7:  return "Q8_0";
+        case 8:  return "Q5_0";
+        case 9:  return "Q5_1";
+        case 10: return "Q2_K";
+        case 11: return "Q3_K_S";
+        case 12: return "Q3_K_M";
+        case 13: return "Q3_K_L";
+        case 14: return "Q4_K_S";
+        case 15: return "Q4_K_M";
+        case 16: return "Q5_K_S";
+        case 17: return "Q5_K_M";
+        case 18: return "Q6_K";
+        case 32: return "BF16";
+        default: return NULL;
+    }
+}
+
+/* Resolves and caches a display name for a model on first use: the family
+ * name plus, when present in the GGUF's own metadata, the finetune variant
+ * (e.g. "Abliterated-Heretic") and the *actual* current quantization taken
+ * from general.file_type -- not from general.name/general.tags, which may
+ * still carry stale precision labels (e.g. "BF16") inherited from the
+ * pre-quantization source model. Falls back to the plain family name,
+ * unchanged, when no finetune metadata is present. */
+static void resolve_model_display_name(ds4_model *m, const char *family_name) {
+    ds4_str finetune = {0};
+    bool has_finetune = model_get_string(m, "general.finetune", &finetune) && finetune.len > 0;
+
+    uint32_t file_type = 0;
+    const char *quant_label = model_get_u32(m, "general.file_type", &file_type)
+        ? ftype_to_quant_label(file_type)
+        : NULL;
+
+    if (has_finetune && quant_label) {
+        snprintf(m->resolved_name, sizeof(m->resolved_name), "%s \xe2\x80\x94 %.*s (%s)",
+            family_name, (int)finetune.len, finetune.ptr, quant_label);
+    } else if (has_finetune) {
+        snprintf(m->resolved_name, sizeof(m->resolved_name), "%s \xe2\x80\x94 %.*s",
+            family_name, (int)finetune.len, finetune.ptr);
+    } else {
+        snprintf(m->resolved_name, sizeof(m->resolved_name), "%s", family_name);
+    }
+    m->resolved_name_ready = true;
+}
+
 const char *ds4_engine_model_name(ds4_engine *e) {
     if (e && e->model.family == DS4_MODEL_FAMILY_QWEN35_MOE) {
-        return "Qwen3.6 35B A3B";
+        if (!e->model.resolved_name_ready) {
+            resolve_model_display_name(&e->model, "Qwen3.6 35B A3B");
+        }
+        return e->model.resolved_name;
     }
     return DS4_MODEL_SHAPE_NAME;
 }
