@@ -40253,51 +40253,15 @@ int ds4_engine_set_power(ds4_engine *e, int power_percent) {
 }
 
 /* Maps the standard GGUF/llama.cpp "general.file_type" enum to a short
- * human-readable quantization label. Returns NULL for anything not
- * recognized so callers can omit the suffix rather than guess. */
-static const char *ftype_to_quant_label(uint32_t file_type) {
-    switch (file_type) {
-        case 0:  return "F32";
-        case 1:  return "F16";
-        case 2:  return "Q4_0";
-        case 3:  return "Q4_1";
-        case 7:  return "Q8_0";
-        case 8:  return "Q5_0";
-        case 9:  return "Q5_1";
-        case 10: return "Q2_K";
-        case 11: return "Q3_K_S";
-        case 12: return "Q3_K_M";
-        case 13: return "Q3_K_L";
-        case 14: return "Q4_K_S";
-        case 15: return "Q4_K_M";
-        case 16: return "Q5_K_S";
-        case 17: return "Q5_K_M";
-        case 18: return "Q6_K";
-        case 32: return "BF16";
-        default: return NULL;
-    }
-}
-
-/* Resolves and caches a display name for a model on first use: the family
+ * Resolves and caches a display name for a model on first use: the family
  * name plus, when present in the GGUF's own metadata, the finetune variant
- * (e.g. "Abliterated-Heretic") and the *actual* current quantization taken
- * from general.file_type -- not from general.name/general.tags, which may
- * still carry stale precision labels (e.g. "BF16") inherited from the
- * pre-quantization source model. Falls back to the plain family name,
+ * (e.g. "Abliterated-Heretic"). Falls back to the plain family name,
  * unchanged, when no finetune metadata is present. */
 static void resolve_model_display_name(ds4_model *m, const char *family_name) {
     ds4_str finetune = {0};
     bool has_finetune = model_get_string(m, "general.finetune", &finetune) && finetune.len > 0;
 
-    uint32_t file_type = 0;
-    const char *quant_label = model_get_u32(m, "general.file_type", &file_type)
-        ? ftype_to_quant_label(file_type)
-        : NULL;
-
-    if (has_finetune && quant_label) {
-        snprintf(m->resolved_name, sizeof(m->resolved_name), "%s \xe2\x80\x94 %.*s (%s)",
-            family_name, (int)finetune.len, finetune.ptr, quant_label);
-    } else if (has_finetune) {
+    if (has_finetune) {
         snprintf(m->resolved_name, sizeof(m->resolved_name), "%s \xe2\x80\x94 %.*s",
             family_name, (int)finetune.len, finetune.ptr);
     } else {
